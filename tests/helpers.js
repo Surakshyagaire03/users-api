@@ -12,7 +12,7 @@ export const RAM = { firstName: 'Ram', lastName: 'Thapa', email: 'ram@example.co
 
 // A fresh app + empty store for every test, with one admin already created.
 export async function buildTestApp(overrides = {}) {
-  const container = createContainer({ hashPassword: fakeHash, verifyPassword: fakeVerify, ...overrides });
+  const container = createContainer({ useInMemory: true, hashPassword: fakeHash, verifyPassword: fakeVerify, ...overrides });
   const admin = await container.usersService.create(ADMIN, { role: 'admin' });
   return { app: createApp(container), container, admin };
 }

@@ -6,6 +6,8 @@ import { createAuthenticate } from './middleware/authenticate.js';
 import { apiRateLimit, authRateLimit, corsPolicy, securityHeaders, verifyOrigin } from './middleware/security.js';
 import { createImageUpload } from './middleware/upload.js';
 import { RefreshTokensRepository } from './repositories/refresh-tokens.repository.js';
+import { createPool } from './db/pool.js';
+import { InMemoryUsersRepository } from './repositories/in-memory-users.repository.js';
 import { UsersRepository } from './repositories/users.repository.js';
 import { AuthService } from './services/auth.service.js';
 import { AvatarService } from './services/avatar.service.js';
@@ -24,7 +26,10 @@ function createStorage(uploads) {
 
 // Composition root. `overrides` lets tests swap pieces (fake hasher, fake GitHub fetch, ...).
 export function createContainer(overrides = {}) {
-  const usersRepository = overrides.usersRepository ?? new UsersRepository();
+  // Production: PostgreSQL. Tests pass { usersRepository } or { useInMemory: true } and never touch the database.
+  const pool = overrides.pool ?? (overrides.usersRepository || overrides.useInMemory ? null : createPool());
+  const usersRepository =
+    overrides.usersRepository ?? (overrides.useInMemory ? new InMemoryUsersRepository() : new UsersRepository(pool));
   const refreshTokensRepository = overrides.refreshTokensRepository ?? new RefreshTokensRepository();
 
   const usersService =
@@ -41,6 +46,8 @@ export function createContainer(overrides = {}) {
   const security = { ...config.security, ...overrides.security };
 
   return {
+    pool,
+    pool,
     usersRepository,
     refreshTokensRepository,
     usersService,
