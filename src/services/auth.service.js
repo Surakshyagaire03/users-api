@@ -28,12 +28,16 @@ export class AuthService {
     return { user, accessToken: this.tokens.signAccessToken(user), refresh };
   }
 
-  logout(refreshToken) {
-    return this.tokens.revokeRefreshToken(refreshToken);
+  // Logout kills BOTH tokens: the refresh family (so no new access tokens) and the current access token
+  // (so it stops working immediately, not 15 minutes later).
+  async logout({ refreshToken, accessToken } = {}) {
+    await this.tokens.revokeRefreshToken(refreshToken);
+    await this.tokens.denylistAccessToken(accessToken);
   }
 
-  async changePassword(userId, currentPassword, newPassword) {
+  async changePassword(userId, currentPassword, newPassword, { accessToken } = {}) {
     await this.users.changePassword(userId, currentPassword, newPassword);
     await this.tokens.revokeAllForUser(userId); // log out every device
+    await this.tokens.denylistAccessToken(accessToken); // and cut off the token that made this request
   }
 }
