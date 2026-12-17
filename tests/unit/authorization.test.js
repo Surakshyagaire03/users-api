@@ -61,34 +61,42 @@ describe('requirePermission (ABAC middleware)', () => {
 describe('authenticate middleware', () => {
   const tokenService = {
     verifyAccessToken: vi.fn((token) => {
-      if (token === 'good') return { id: 's1', role: 'customer' };
+      if (token === 'good') return { id: 's1', role: 'customer', jti: 'j1' };
+      if (token === 'revoked') return { id: 's1', role: 'customer', jti: 'dead' };
       throw unauthorized('Invalid access token');
     }),
+    isAccessTokenDenied: vi.fn(async (jti) => jti === 'dead'),
   };
   const authenticate = createAuthenticate(tokenService);
-  const run = (authorization) => {
+  const run = async (authorization) => {
     const req = { get: () => authorization };
     const res = { set: vi.fn() };
     const next = vi.fn();
-    authenticate(req, res, next);
+    await authenticate(req, res, next);
     return { req, res, next };
   };
 
-  it('sets req.user for a valid Bearer token', () => {
-    const { req, next } = run('Bearer good');
+  it('sets req.user for a valid Bearer token', async () => {
+    const { req, next } = await run('Bearer good');
     expect(req.user).toEqual({ id: 's1', role: 'customer' });
     expect(next).toHaveBeenCalledWith();
   });
 
-  it.each([undefined, '', 'Basic abc', 'Bearer', 'good'])('401 + WWW-Authenticate for %j', (header) => {
-    const { res, next } = run(header);
+  it.each([undefined, '', 'Basic abc', 'Bearer', 'good'])('401 + WWW-Authenticate for %j', async (header) => {
+    const { res, next } = await run(header);
     expect(next.mock.calls[0][0]).toMatchObject({ status: 401 });
     expect(res.set).toHaveBeenCalledWith('WWW-Authenticate', 'Bearer');
   });
 
-  it('401 for an invalid token', () => {
-    const { res, next } = run('Bearer bad');
+  it('401 for an invalid token', async () => {
+    const { res, next } = await run('Bearer bad');
     expect(next.mock.calls[0][0]).toMatchObject({ status: 401, detail: 'Invalid access token' });
     expect(res.set).toHaveBeenCalledWith('WWW-Authenticate', 'Bearer error="invalid_token"');
+  });
+
+  it('401 when the access token was revoked (denylisted jti)', async () => {
+    const { res, next } = await run('Bearer revoked');
+    expect(next.mock.calls[0][0]).toMatchObject({ status: 401, detail: 'Access token revoked' });
+    expect(res.set).toHaveBeenCalled();
   });
 });

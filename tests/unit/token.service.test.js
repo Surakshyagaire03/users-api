@@ -1,6 +1,6 @@
 import jwt from 'jsonwebtoken';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { RefreshTokensRepository } from '../../src/repositories/refresh-tokens.repository.js';
+import { InMemoryRefreshTokensRepository } from '../../src/repositories/in-memory-refresh-tokens.repository.js';
 import { TokenService } from '../../src/services/token.service.js';
 
 const OPTIONS = {
@@ -17,21 +17,21 @@ describe('TokenService', () => {
   let tokens;
 
   beforeEach(() => {
-    repo = new RefreshTokensRepository();
+    repo = new InMemoryRefreshTokensRepository();
     tokens = new TokenService(repo, OPTIONS);
   });
 
   describe('access tokens (JWT)', () => {
     it('round-trips id and role', () => {
       const token = tokens.signAccessToken(user);
-      expect(tokens.verifyAccessToken(token)).toEqual({ id: 'user-1', role: 'customer' });
+      expect(tokens.verifyAccessToken(token)).toMatchObject({ id: 'user-1', role: 'customer' });
     });
 
     it('contains sub, role, iss, aud, exp and nothing secret', () => {
       const payload = jwt.decode(tokens.signAccessToken(user)); // decode WITHOUT verifying: anyone can do this!
       expect(payload).toMatchObject({ sub: 'user-1', role: 'customer', iss: 'users-api', aud: 'users-api' });
       expect(payload.exp - payload.iat).toBe(900);
-      expect(Object.keys(payload).sort()).toEqual(['aud', 'exp', 'iat', 'iss', 'role', 'sub']);
+      expect(Object.keys(payload).sort()).toEqual(['aud', 'exp', 'iat', 'iss', 'jti', 'role', 'sub']);
     });
 
     it('rejects a token signed with a different secret', () => {

@@ -1,5 +1,6 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import jwt from 'jsonwebtoken';
+import { MemoryDenylist } from '../auth/denylist.js';
 import { unauthorized } from '../utils/http-error.js';
 
 const sha256 = (value) => createHash('sha256').update(value).digest('hex');
@@ -7,16 +8,22 @@ const sha256 = (value) => createHash('sha256').update(value).digest('hex');
 /**
  * Two kinds of token:
  *  - ACCESS token: a short-lived signed JWT (15 min). Stateless: verified with the secret, no DB lookup.
+ *    Each one carries a unique id (jti) so it can be denylisted on logout.
  *  - REFRESH token: a long-lived random string (7 days). Stateful: stored (hashed) so it can be
  *    rotated on every use and revoked on logout / password change / theft.
  */
 export class TokenService {
-  constructor(refreshTokensRepository, { jwtSecret, accessTokenTtlSeconds, refreshTokenTtlDays, issuer, audience }) {
+  constructor(
+    refreshTokensRepository,
+    { jwtSecret, accessTokenTtlSeconds, refreshTokenTtlDays, issuer, audience },
+    { denylist = new MemoryDenylist() } = {},
+  ) {
     this.refreshTokens = refreshTokensRepository;
     this.secret = jwtSecret;
     this.accessTokenTtlSeconds = accessTokenTtlSeconds;
     this.refreshTokenTtlMs = refreshTokenTtlDays * 24 * 60 * 60 * 1000;
     this.jwtOptions = { issuer, audience };
+    this.denylist = denylist;
   }
 
   // Keep the payload small and non-sensitive: anyone can base64-decode a JWT.
@@ -24,19 +31,39 @@ export class TokenService {
     return jwt.sign({ role: user.role }, this.secret, {
       ...this.jwtOptions,
       subject: user.id,
+      jwtid: randomUUID(), // → payload.jti, a unique id for THIS token
       algorithm: 'HS256',
       expiresIn: this.accessTokenTtlSeconds,
     });
   }
 
-  // Returns { id, role } or throws 401. `algorithms` is pinned to stop "alg: none" / algorithm-swap attacks.
+  // Returns { id, role, jti, exp } or throws 401. `algorithms` is pinned to stop "alg: none" / algorithm-swap attacks.
   verifyAccessToken(token) {
     try {
       const payload = jwt.verify(token, this.secret, { ...this.jwtOptions, algorithms: ['HS256'] });
-      return { id: payload.sub, role: payload.role };
+      return { id: payload.sub, role: payload.role, jti: payload.jti, exp: payload.exp };
     } catch (err) {
       throw unauthorized(err.name === 'TokenExpiredError' ? 'Access token expired' : 'Invalid access token');
     }
+  }
+
+  // ── Logout support (3.2): revoke an access token before it expires ──
+
+  async denylistAccessToken(accessToken) {
+    if (!accessToken) return;
+    let payload;
+    try {
+      payload = jwt.verify(accessToken, this.secret, { ...this.jwtOptions, algorithms: ['HS256'] });
+    } catch {
+      return; // already invalid or expired: nothing to revoke
+    }
+    if (!payload.jti || !payload.exp) return;
+    const ttl = payload.exp - Math.floor(Date.now() / 1000); // remaining lifetime
+    if (ttl > 0) await this.denylist.deny(payload.jti, ttl);
+  }
+
+  isAccessTokenDenied(jti) {
+    return jti ? this.denylist.isDenied(jti) : false;
   }
 
   async issueRefreshToken(userId, familyId = randomUUID()) {

@@ -20,6 +20,7 @@ async function shutdown(signal) {
   setTimeout(() => process.exit(1), 10_000).unref();
   server.close(async () => {
     await container.pool.end();
+    await container.redis.quit();
     process.exit(0);
   });
   server.closeIdleConnections();

@@ -6,7 +6,10 @@ import { createAuthenticate } from './middleware/authenticate.js';
 import { apiRateLimit, authRateLimit, corsPolicy, securityHeaders, verifyOrigin } from './middleware/security.js';
 import { createImageUpload } from './middleware/upload.js';
 import { RefreshTokensRepository } from './repositories/refresh-tokens.repository.js';
+import { RedisDenylist } from './auth/denylist.js';
 import { createPool } from './db/pool.js';
+import { createRedis } from './redis.js';
+import { InMemoryRefreshTokensRepository } from './repositories/in-memory-refresh-tokens.repository.js';
 import { InMemoryUsersRepository } from './repositories/in-memory-users.repository.js';
 import { UsersRepository } from './repositories/users.repository.js';
 import { AuthService } from './services/auth.service.js';
@@ -30,12 +33,19 @@ export function createContainer(overrides = {}) {
   const pool = overrides.pool ?? (overrides.usersRepository || overrides.useInMemory ? null : createPool());
   const usersRepository =
     overrides.usersRepository ?? (overrides.useInMemory ? new InMemoryUsersRepository() : new UsersRepository(pool));
-  const refreshTokensRepository = overrides.refreshTokensRepository ?? new RefreshTokensRepository();
+  // Production: Redis. Tests pass { useInMemory: true } (or their own repository) and never touch Redis.
+  const redis = overrides.redis ?? (overrides.refreshTokensRepository || overrides.useInMemory ? null : createRedis());
+  const refreshTokensRepository =
+    overrides.refreshTokensRepository ?? (overrides.useInMemory ? new InMemoryRefreshTokensRepository() : new RefreshTokensRepository(redis));
 
   const usersService =
     overrides.usersService ??
     new UsersService(usersRepository, { hash: overrides.hashPassword, verify: overrides.verifyPassword });
-  const tokenService = new TokenService(refreshTokensRepository, { ...config.auth, ...overrides.auth });
+  const tokenService = new TokenService(
+    refreshTokensRepository,
+    { ...config.auth, ...overrides.auth },
+    redis ? { denylist: new RedisDenylist(redis) } : undefined, // no Redis (tests) → in-memory denylist
+  );
   const authService = new AuthService(usersService, tokenService);
   const githubClient = new GithubOAuthClient({ ...config.github, ...overrides.github }, { fetch: overrides.fetch });
 
@@ -47,7 +57,7 @@ export function createContainer(overrides = {}) {
 
   return {
     pool,
-    pool,
+    redis,
     usersRepository,
     refreshTokensRepository,
     usersService,
